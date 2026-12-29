@@ -10,10 +10,21 @@ const reportGenerator = require("../services/reportGenerator.service");
 const Candidate = require("../models/Candidate");
 const crypto = require("crypto");
 
+const token = require("../utils/token");
+
+function hasAccess(user, interview) {
+  if (!user || !interview) return false;
+  if (interview.sessionType === "admin-created") {
+    return user.role === "candidate" && user.email === interview.candidateEmail?.toLowerCase() &&
+      (!interview.candidate || user.sub === String(interview.candidate));
+  }
+  return user.role === "guest" && user.sub === String(interview._id);
+}
+
 const redemptionAttempts = new Map();
 const hashAccessCode = (value) => crypto.createHash("sha256").update(String(value).trim().toUpperCase()).digest("hex");
 const createAccessCode = () => crypto.randomBytes(5).toString("hex").toUpperCase();
-const encryptionKey = crypto.createHash("sha256").update(process.env.JWT_SECRET || "change_me").digest();
+const encryptionKey = crypto.createHash("sha256").update(process.env.JWT_SECRET).digest();
 const encryptAccessCode = (value) => {
   const iv = crypto.randomBytes(16);
   const cipher = crypto.createCipheriv("aes-256-cbc", encryptionKey, iv);
@@ -22,8 +33,13 @@ const encryptAccessCode = (value) => {
 const decryptAccessCode = (value) => {
   if (!value) return "";
   const [ivHex, encryptedHex] = value.split(":");
-  const decipher = crypto.createDecipheriv("aes-256-cbc", encryptionKey, Buffer.from(ivHex, "hex"));
-  return Buffer.concat([decipher.update(Buffer.from(encryptedHex, "hex")), decipher.final()]).toString("utf8");
+  try {
+    const decipher = crypto.createDecipheriv("aes-256-cbc", encryptionKey, Buffer.from(ivHex, "hex"));
+    return Buffer.concat([decipher.update(Buffer.from(encryptedHex, "hex")), decipher.final()]).toString("utf8");
+  } catch {
+    // A prior deployment may have encrypted this code under a retired secret.
+    return "";
+  }
 };
 
 const allowRedemption = (key) => {
@@ -86,7 +102,7 @@ exports.createAdminSession = async (req, res) => {
       },
     }});
   } catch (err) {
-    return res.status(500).json({ success: false, message: err.message });
+    return res.status(500).json({ success: false, message: "Interview operation failed" });
   }
 };
 
@@ -96,16 +112,16 @@ exports.listAdminSessions = async (req, res) => {
       .select("jobRole difficulty totalQuestions configuration expiresAt status accessCodePreview accessCodeEncrypted candidateEmail candidateName answers createdAt")
       .sort({ createdAt: -1 }).lean();
     return res.json({ success: true, data: sessions.map((session) => {
-      const { accessCodeEncrypted, ...safeSession } = session;
-      const scores = (session.answers || []).map((answer) => Number(answer.score)).filter(Number.isFinite);
+      const { accessCodeEncrypted, answers, ...safeSession } = session;
+      const scores = (answers || []).map((answer) => Number(answer.score)).filter(Number.isFinite);
       return {
       ...safeSession, id: session._id.toString(), candidateCount: session.candidateEmail ? 1 : 0,
-      answerCount: session.answers?.length || 0,
+      answerCount: answers?.length || 0,
       averageScore: scores.length ? Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length) : null,
       accessCode: decryptAccessCode(session.accessCodeEncrypted),
       };
     }) });
-  } catch (err) { return res.status(500).json({ success: false, message: err.message }); }
+  } catch (err) { return res.status(500).json({ success: false, message: "Interview operation failed" }); }
 };
 
 exports.redeemSession = async (req, res) => {
@@ -115,12 +131,16 @@ exports.redeemSession = async (req, res) => {
   if (!/^[A-F0-9]{10}$/.test(code)) return res.status(400).json({ success: false, message: "Enter a valid interview access code" });
 
   try {
-    const session = await Interview.findOne({ sessionType: "admin-created", accessCodeHash: hashAccessCode(code) });
+    const session = await Interview.findOneAndUpdate({
+      sessionType: "admin-created", accessCodeHash: hashAccessCode(code),
+      status: { $ne: "completed" }, expiresAt: { $gt: new Date() },
+      $or: [{ candidateEmail: null }, { candidateEmail: "" }, { candidateEmail: req.user.email }],
+    }, { $set: { candidateEmail: req.user.email, candidate: req.user.sub } }, { new: true });
     if (!session || session.expiresAt < new Date() || session.status === "completed") return res.status(404).json({ success: false, message: "Interview code is invalid or expired" });
     const candidate = await Candidate.findOne({ email: req.user.email.toLowerCase() }).lean();
     if (session.candidateEmail && session.candidateEmail.toLowerCase() !== req.user.email.toLowerCase()) return res.status(403).json({ success: false, message: "This interview is assigned to another candidate" });
 
-    if (!session.candidateEmail) {
+    if (!session.candidateName) {
       session.candidateEmail = req.user.email.toLowerCase();
       session.candidateName = candidate?.name || req.user.email;
     }
@@ -134,17 +154,17 @@ exports.redeemSession = async (req, res) => {
         session.questions = localQuestions(session);
       }
     }
-    session.status = "in-progress";
+    if (session.status !== "in-progress") session.status = "in-progress";
     await session.save();
     const first = session.questions[0];
     return res.json({ success: true, data: { interviewId: session._id.toString(), jobRole: session.jobRole, configuration: session.configuration, totalQuestions: session.totalQuestions, questionNumber: 1, question: first.question } });
-  } catch (err) { return res.status(500).json({ success: false, message: `Unable to open interview: ${err.message}` }); }
+  } catch (err) { return res.status(500).json({ success: false, message: "Unable to open interview" }); }
 };
 
 exports.getSession = async (req, res) => {
   try {
     const session = await Interview.findOne({ _id: req.params.id, sessionType: "admin-created", candidateEmail: req.user.email.toLowerCase() }).lean();
-    if (!session || session.expiresAt < new Date()) return res.status(404).json({ success: false, message: "Interview session is unavailable" });
+    if (!hasAccess(req.user, session) || session.expiresAt < new Date()) return res.status(404).json({ success: false, message: "Interview session is unavailable" });
     // Only the authenticated candidate may restore their own previous answers.
     return res.json({ success: true, data: {
       interviewId: session._id.toString(), jobRole: session.jobRole, configuration: session.configuration,
@@ -179,12 +199,6 @@ exports.start = async (req, res) => {
       totalQuestions,
     });
 
-    try {
-      await interview.save();
-    } catch (e) {
-      // DB unavailable — continue with the in-memory session id.
-    }
-
     // Generate initial 15-20 role-specific, technical questions using Gemini
     let questions = [];
     try {
@@ -200,26 +214,19 @@ exports.start = async (req, res) => {
       console.error(`[Interview] ❌ GEMINI GENERATION FAILED: ${geminiError.message}`);
       return res.status(500).json({ 
         success: false, 
-        message: `Interview failed: ${geminiError.message}. Gemini-generated questions are required.`
+        message: "Question generation failed. Check the Gemini configuration and quota."
       });
     }
     
-    // Store all questions in the interview document
-    try {
-      await Interview.updateOne(
-        { _id: interview._id },
-        { $set: { questions } }
-      );
-    } catch (e) {
-      // DB unavailable — continue
-    }
-
+    interview.questions = questions;
+    await interview.save();
     const first = questions[0] || { questionNumber: 1, question: "Tell me about your technical background." };
 
     return res.json({
       success: true,
       data: {
         interviewId: interview._id.toString(),
+        guestToken: token.sign({ sub: String(interview._id), role: "guest" }),
         totalQuestions: totalQuestions,
         questionNumber: 1,
         question: first.question,
@@ -228,7 +235,7 @@ exports.start = async (req, res) => {
     });
   } catch (err) {
     console.error(`[Interview Start Error]: ${err.message}`);
-    return res.status(500).json({ success: false, message: err.message });
+    return res.status(500).json({ success: false, message: "Interview operation failed" });
   }
 };
 
@@ -254,8 +261,7 @@ exports.submitAnswer = async (req, res) => {
       return res.status(404).json({ success: false, message: "Interview not found" });
     }
 
-    if (interviewData.sessionType === "admin-created" &&
-        (!req.user || req.user.email?.toLowerCase() !== interviewData.candidateEmail?.toLowerCase())) {
+    if (!hasAccess(req.user, interviewData) || interviewData.expiresAt < new Date()) {
       return res.status(403).json({ success: false, message: "You are not authorized for this interview session" });
     }
 
@@ -322,7 +328,7 @@ exports.submitAnswer = async (req, res) => {
     });
   } catch (err) {
     console.error(`[Answer Submit Error]: ${err.message}`);
-    return res.status(500).json({ success: false, message: err.message });
+    return res.status(500).json({ success: false, message: "Interview operation failed" });
   }
 };
 
@@ -330,21 +336,22 @@ exports.submitAnswer = async (req, res) => {
 exports.getReport = async (req, res) => {
   try {
     const interview = await Interview.findById(req.params.id).lean();
-    if (!interview || (interview.sessionType === "admin-created" &&
-        (!req.user?.email || req.user.email.toLowerCase() !== interview.candidateEmail?.toLowerCase()))) {
+    if (!hasAccess(req.user, interview)) {
       return res.status(404).json({ success: false, message: "Interview unavailable" });
     }
     const report = reportGenerator.build(interview) || await Report.findOne({ interview: interview._id }).lean();
     if (!report) return res.status(404).json({ success: false, message: "No graded answers yet." });
     return res.json({ success: true, data: { report } });
   } catch (err) {
-    return res.status(500).json({ success: false, message: err.message });
+    return res.status(500).json({ success: false, message: "Interview operation failed" });
   }
 };
 
 // GET /api/interview/:id/status
 exports.getStatus = async (req, res) => {
-  return res.json({ success: true, data: { status: "completed" } });
+  const interview = await Interview.findById(req.params.id).lean().catch(() => null);
+  if (!hasAccess(req.user, interview)) return res.status(404).json({ success: false, message: "Interview unavailable" });
+  return res.json({ success: true, data: { status: interview.status } });
 };
 
 // GET /api/interview/candidate/:candidateId/reports
@@ -358,14 +365,13 @@ exports.listReports = async (req, res) => {
     }
     return res.json({ success: true, data: reports });
   } catch (err) {
-    return res.status(500).json({ success: false, message: err.message });
+    return res.status(500).json({ success: false, message: "Interview operation failed" });
   }
 };
 
 // GET /api/interview/report/:id
 exports.getReportById = async (req, res) => {
-  const report = await Report.findById(req.params.id).lean().catch(() => null);
+  const report = await Report.findOne({ _id: req.params.id, candidate: req.user.sub }).lean().catch(() => null);
   if (!report) return res.status(404).json({ success: false, message: "Report unavailable" });
-  req.params.id = report.interview;
-  return exports.getReport(req, res);
+  return res.json({ success: true, data: { report } });
 };

@@ -25,15 +25,24 @@ app.use(
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-app.use("/uploads", express.static("uploads"));
+const auth = require("./middleware/auth.middleware");
+const { rateLimit } = require("express-rate-limit");
+if (process.env.RENDER === "true") app.set("trust proxy", 1);
+const limit = max => rateLimit({
+  windowMs: 15 * 60 * 1000, limit: max, standardHeaders: true, legacyHeaders: false,
+  message: { success: false, message: "Request limit reached. Try again in 15 minutes." }
+});
+app.use(["/api/auth", "/api/candidate/login", "/api/candidate/register"], limit(20));
+app.use("/api/interview/start", limit(5));
+app.use("/api/interview", limit(150));
 
 // Routes
 app.use("/api/auth", require("./routes/auth.routes"));
 app.use("/api/candidate", require("./routes/candidate.routes"));
 app.use("/api/interview", require("./routes/interview.routes"));
-app.use("/api/scheduling", require("./routes/scheduling.routes"));
+app.use("/api/scheduling", auth, auth.requireRole("admin"), require("./routes/scheduling.routes"));
 app.use("/api/jobs", require("./routes/jobs.routes"));
-app.use("/api/insights", require("./routes/insights.routes"));
+app.use("/api/insights", auth, auth.requireRole("admin"), require("./routes/insights.routes"));
 
 // Health check
 app.get("/api/health", (req, res) => {

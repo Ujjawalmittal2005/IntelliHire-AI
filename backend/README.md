@@ -38,7 +38,7 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 | `PORT` | Express defaults to 3000. Use 3001 here to leave 3000 for React. |
 | `MONGODB_URI` | The listener can start without a database. Saving, resuming and grading interviews require a working connection. |
 | `JWT_SECRET` | Used by the token helper, password hashing and stored access-code encryption. Changing it affects existing logins and codes. |
-| `JWT_EXPIRES_IN` | Used by the optional JWT library. Read [deployment limitations](#deployment-limitations) before relying on expiry. |
+| `JWT_EXPIRES_IN` | Sets the signed session lifetime. Read [deployment limitations](#deployment-limitations) before relying on expiry. |
 | `SECRET_SOURCE` and `VAULT_PREFIX` | The resolver reads namespaced environment variables. The default prefix is `VAULT`. No separate vault server is required. |
 | `VAULT__gemini__apiKey` and `VAULT__gemini__model` | Use double underscores and preserve case. The resolver ignores flat `GEMINI_API_KEY` and `GEMINI_MODEL` values. Choose a model accessible to your Gemini project. |
 | `DEPLOY_SECRET` | Must match the secret used to sign the local deployment manifest. |
@@ -78,6 +78,7 @@ In a second PowerShell terminal inside `backend/`, run these checks.
 Invoke-RestMethod http://localhost:3001/api/health
 node -r dotenv/config -e "const f=require('./config/features'); const g=require('./config/secrets').gemini(); console.log({live:require('./config/runtime').isLive(),generation:f.enabled('aiQuestionGeneration'),scoring:f.enabled('aiAnswerScoring'),keyPresent:Boolean(g.apiKey),model:g.model})"
 node services/scoring.test.js
+node services/auth.test.js
 ```
 
 1. Look for a successful HTTP response and a MongoDB connection confirmation in the server log.
@@ -111,7 +112,7 @@ All paths below are relative to `/api`. Send JSON unless an endpoint specifies m
 | `GET /interview/:id/report` | Build a summary from saved grades or return an existing report record |
 | `GET /interview/candidate/:candidateId/reports` | List separately stored report records for a candidate |
 | `GET /interview/report/:id` | Resolve a report record ID to the associated interview report |
-| `GET /interview/:id/status` | Placeholder that always returns completed. Use the answer response to detect completion. |
+| `GET /interview/:id/status` | Returns the authenticated interview status. |
 
 ### Example guest interview
 
@@ -132,12 +133,12 @@ $answer = @{
     questionNumber = $session.questionNumber
     textAnswer = Read-Host "Your answer"
 }
-$result = Invoke-RestMethod -Method Post -Uri "$api/interview/$($session.interviewId)/answer" -ContentType "application/json" -Body ($answer | ConvertTo-Json)
+$result = Invoke-RestMethod -Method Post -Uri "$api/interview/$($session.interviewId)/answer" -ContentType "application/json" -Headers @{ Authorization = "Bearer $($session.guestToken)" } -Body ($answer | ConvertTo-Json)
 $result.data.evaluation
 $result.data.nextQuestion
 ```
 
-The first response includes `interviewId`, `totalQuestions`, `questionNumber` and `question`. A guest interview requests 15 to 20 questions. Difficulty options in the UI are `easy`, `medium` and `hard`.
+The browser keeps the guest token in session storage. Send it as a bearer token for guest answers, reports and status. The first response includes `interviewId`, `totalQuestions`, `questionNumber` and `question`. A guest interview requests 15 to 20 questions. Difficulty options in the UI are `easy`, `medium` and `hard`.
 
 The answer endpoint expects a positive integer `questionNumber` and nonblank `textAnswer`. Optional camera fields are `engagementScore`, `confidenceScore`, `eyeContactPercent`, `postureScore` and `overallBehaviorScore`. The response includes `evaluation`, `questionNumber`, `hasMoreQuestions`, `interviewCompleted`, `nextQuestion` and `questionsRemaining`.
 
@@ -198,6 +199,6 @@ When replacing credentials, update `VAULT__gemini__apiKey` privately, restart th
 
 ## Deployment limitations
 
-This API needs additional work before public deployment. The generic `/auth/login` handler does not verify a password. The optional token fallback lacks signature verification and expiry enforcement. Some profile and report routes lack ownership checks. Replace the demo authentication paths, review password storage, enforce authorization consistently and restrict data access before handling real applicant data.
+Signed sessions expire and are scoped to a role. Candidate registration and login use bcrypt for new passwords. Legacy password hashes require the original secret for migration on login. A changed secret invalidates existing sessions and can prevent old accounts from signing in. Set up a fresh test account and a new admin in an isolated database when changing environments. Scheduling and insights require administrator access. The server rate limits login and interview requests per IP in memory. Monitor provider quotas separately and review access controls before handling real applicant data.
 
 Review CORS, retention of interview answers, resume handling, third-party processing and browser monitoring with whoever operates the service. Use human review for decisions that affect candidates.

@@ -1,121 +1,39 @@
-// Auth controller — recruiter/admin registration and login.
-
 const User = require("../models/User");
 const token = require("../utils/token");
 
-// POST /api/auth/register
+const session = user => token.sign({ sub: String(user._id), email: user.email, role: user.role });
+
 exports.register = async (req, res) => {
+  const { name, email, password } = req.body || {};
+  if (!name || typeof email !== "string" || !email.trim() || !token.validPassword(password)) {
+    return res.status(400).json({ success: false, message: "Name, email and password (8 characters minimum, 72 bytes maximum) required" });
+  }
   try {
-    const { name, email, password } = req.body || {};
-    const user = new User({
-      name,
-      email,
-      passwordHash: password ? token.hash(password) : "",
-    });
-    try {
-      await user.save();
-    } catch (e) {
-      /* DB unavailable */
-    }
-    return res.json({
-      success: true,
-      data: { user: { id: user._id.toString(), name, email }, token: token.sign({ email }) },
-    });
-  } catch (err) {
-    return res.status(500).json({ success: false, message: err.message });
+    const user = await User.create({ name, email: email.trim().toLowerCase(), passwordHash: await token.hash(password) });
+    return res.json({ success: true, data: { user: { id: user.id, name, email: user.email }, token: session(user) } });
+  } catch (error) {
+    return res.status(error.code === 11000 ? 409 : 503).json({ success: false, message: "Unable to create account" });
   }
 };
 
-// POST /api/auth/login
-exports.login = async (req, res) => {
-  const { email } = req.body || {};
-  return res.json({
-    success: true,
-    data: { user: { email }, token: token.sign({ email }) },
-  });
-};
-
-// POST /api/auth/admin-login
-exports.adminLogin = async (req, res) => {
+const login = adminOnly => async (req, res) => {
+  const { email, password } = req.body || {};
   try {
-    const { email, password } = req.body || {};
-
-    if (!email || !password) {
-      return res.status(400).json({
-        success: false,
-        message: "Email and password are required",
-      });
+    const user = typeof email === "string" && await User.findOne({ email: email.trim().toLowerCase() });
+    if (!user || (adminOnly && user.role !== "admin") || !(await token.checkPassword(user, password))) {
+      return res.status(401).json({ success: false, message: "Invalid email or password" });
     }
-
-    let admin = null;
-    let databaseUnavailable = false;
-    try {
-      admin = await User.findOne({ email: email.toLowerCase() });
-    } catch (e) {
-      databaseUnavailable = true;
-    }
-
-    // Keep the documented demo login usable in development when MongoDB is offline.
-    if (!admin && databaseUnavailable && process.env.NODE_ENV !== "production") {
-      const demoEmail = process.env.DEV_ADMIN_EMAIL;
-      const demoPassword = process.env.DEV_ADMIN_PASSWORD;
-
-      if (demoEmail && demoPassword && email.toLowerCase() === demoEmail.toLowerCase() && password === demoPassword) {
-        admin = new User({
-          name: "Admin User",
-          email: demoEmail,
-          passwordHash: token.hash(demoPassword),
-          role: "admin",
-        });
-      }
-    }
-
-    if (!admin) {
-      return res.status(401).json({
-        success: false,
-        message: "Invalid email or password",
-      });
-    }
-
-    // Verify password - hash the input password and compare with stored hash
-    const inputPasswordHash = token.hash(password);
-    if (inputPasswordHash !== admin.passwordHash) {
-      return res.status(401).json({
-        success: false,
-        message: "Invalid email or password",
-      });
-    }
-
-    admin.lastLogin = new Date();
-    try {
-      await admin.save();
-    } catch (e) {
-      /* DB unavailable */
-    }
-
-    return res.json({
-      success: true,
-      message: "Login successful",
-      data: {
-        admin: {
-          id: admin._id.toString(),
-          name: admin.name,
-          email: admin.email,
-          role: admin.role,
-        },
-        token: token.sign({ email: admin.email, role: admin.role }),
-      },
-    });
-  } catch (err) {
-    return res.status(500).json({ success: false, message: err.message });
+    user.lastLogin = new Date();
+    await user.save();
+    const profile = { id: user.id, name: user.name, email: user.email, role: user.role };
+    return res.json({ success: true, data: { [adminOnly ? "admin" : "user"]: profile, token: session(user) } });
+  } catch {
+    return res.status(503).json({ success: false, message: "Login unavailable" });
   }
 };
 
-// GET /api/auth/me
-exports.me = async (req, res) => {
-  const claims = token.verify((req.headers.authorization || "").replace("Bearer ", ""));
-  return res.json({
-    success: true,
-    data: { user: { email: (claims && claims.email) || "", role: "recruiter" } },
-  });
-};
+exports.login = login(false);
+exports.adminLogin = login(true);
+exports.me = (req, res) => res.json({ success: true, data: { user: {
+  id: req.user.sub, email: req.user.email, role: req.user.role,
+} } });

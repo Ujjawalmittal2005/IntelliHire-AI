@@ -33,3 +33,12 @@ module.exports.optional = function optionalAuth(req, res, next) {
   req.user = raw ? token.verify(raw) : null;
   next();
 };
+
+module.exports.ownCandidate = (req, res, next) => {
+  if (req.user.role !== "candidate" ||
+      (req.params.candidateId && req.params.candidateId !== req.user.sub) ||
+      (req.params.email && req.params.email.toLowerCase() !== req.user.email)) {
+    return res.status(403).json({ success: false, message: "Candidate access denied" });
+  }
+  return next();
+};

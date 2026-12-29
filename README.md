@@ -131,6 +131,7 @@ Run these commands from the repository root with dependencies installed. The aut
 
 ```powershell
 node backend/services/scoring.test.js
+node backend/services/auth.test.js
 Set-Location frontend
 npm.cmd test -- --watch=false --runInBand CandidateInterview.test.js interviewReport.test.js
 npm.cmd run build

@@ -35,7 +35,7 @@ async function seedUsers() {
       admin = new User({
         name: "Admin User",
         email: ADMIN_EMAIL,
-        passwordHash: token.hash(ADMIN_PASSWORD),
+        passwordHash: await token.hash(ADMIN_PASSWORD),
         role: "admin",
       });
       await admin.save();
@@ -50,7 +50,7 @@ async function seedUsers() {
       candidate = new Candidate({
         name: "Test Candidate",
         email: CANDIDATE_EMAIL,
-        passwordHash: token.hash(CANDIDATE_PASSWORD),
+        passwordHash: await token.hash(CANDIDATE_PASSWORD),
         jobRole: "Software Engineer",
         experience: 3,
         skills: ["JavaScript", "React", "Node.js"],

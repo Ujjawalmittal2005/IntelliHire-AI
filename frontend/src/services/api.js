@@ -7,32 +7,37 @@ const api = axios.create({
   },
 });
 
+// Keep guest access scoped to this tab and this interview.
+function interviewHeaders(id) {
+  const guest = sessionStorage.getItem("guest:" + id);
+  return guest ? { Authorization: "Bearer " + guest } : {};
+}
+
 export const interviewAPI = {
   // Start Interview
-  start: (data) => api.post("/interview/start", data),
+  start: async (data) => {
+    const response = await api.post("/interview/start", data);
+    const { interviewId, guestToken } = response.data.data;
+    if (guestToken) sessionStorage.setItem("guest:" + interviewId, guestToken);
+    return response;
+  },
 
   // Submit Answer (supports both text and FormData)
   submitAnswer: (interviewId, data) => {
     const isFormData = data instanceof FormData;
 
     return api.post(`/interview/${interviewId}/answer`, data, {
-      headers: isFormData
-        ? {
-            "Content-Type": "multipart/form-data",
-          }
-        : {
-            "Content-Type": "application/json",
-          },
+      headers: { ...interviewHeaders(interviewId), "Content-Type": isFormData ? "multipart/form-data" : "application/json" },
     });
   },
 
   // Get Report
   getReport: (interviewId) =>
-    api.get(`/interview/${interviewId}/report`),
+    api.get(`/interview/${interviewId}/report`, { headers: interviewHeaders(interviewId) }),
 
   // Get Interview Status
   getStatus: (interviewId) =>
-    api.get(`/interview/${interviewId}/status`),
+    api.get(`/interview/${interviewId}/status`, { headers: interviewHeaders(interviewId) }),
   getSession: (interviewId) => api.get(`/interview/session/${interviewId}`),
 };
 

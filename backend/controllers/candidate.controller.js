@@ -43,26 +43,26 @@ exports.register = async (req, res) => {
   try {
     const { name, email, password } = req.body || {};
     
-    if (!email) {
+    if (!name || typeof email !== "string" || !email.trim() || !token.validPassword(password)) {
       return res.status(400).json({
         success: false,
-        message: "Email is required",
+        message: "Name, email and password (8 characters minimum, 72 bytes maximum) required",
       });
     }
 
     const candidate = new Candidate({
       name,
-      email: email.toLowerCase(),
-      passwordHash: password ? token.hash(password) : undefined,
+      email: email.trim().toLowerCase(),
+      passwordHash: await token.hash(password),
     });
     try {
       await candidate.save();
-    } catch (e) {
-      /* DB unavailable */
+    } catch (error) {
+      return res.status(error.code === 11000 ? 409 : 503).json({ success: false, message: "Unable to register. If already registered, sign in." });
     }
     return res.json({
       success: true,
-      data: { candidate: publicView(candidate), token: token.sign({ email: candidate.email }) },
+      data: { candidate: publicView(candidate), token: token.sign({ email: candidate.email, sub: candidate.id, role: "candidate" }) },
     });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
@@ -83,7 +83,7 @@ exports.login = async (req, res) => {
 
     let candidate = null;
     try {
-      candidate = await Candidate.findOne({ email: email.toLowerCase() });
+      candidate = await Candidate.findOne({ email: email.trim().toLowerCase() });
     } catch (e) {
       /* DB unavailable */
     }
@@ -96,7 +96,7 @@ exports.login = async (req, res) => {
     }
 
     // Verify password
-    const passwordMatch = token.comparePassword(password, candidate.passwordHash);
+    const passwordMatch = await token.checkPassword(candidate, password);
     if (!passwordMatch) {
       return res.status(401).json({
         success: false,
@@ -109,7 +109,7 @@ exports.login = async (req, res) => {
       message: "Login successful",
       data: {
         candidate: publicView(candidate),
-        token: token.sign({ email: candidate.email }),
+        token: token.sign({ email: candidate.email, sub: candidate.id, role: "candidate" }),
       },
     });
   } catch (err) {
@@ -120,13 +120,11 @@ exports.login = async (req, res) => {
 // PUT /api/candidate/profile
 exports.updateProfile = async (req, res) => {
   try {
-    const update = req.body || {};
-    try {
-      await Candidate.updateOne({ email: update.email }, { $set: update });
-    } catch (e) {
-      /* DB unavailable */
-    }
-    return res.json({ success: true, data: { candidate: publicView(update) } });
+    const allowed = ["name", "phone", "jobRole", "experience", "skills", "education"];
+    const update = Object.fromEntries(allowed.filter(k => req.body?.[k] !== undefined).map(k => [k, req.body[k]]));
+    const candidate = await Candidate.findByIdAndUpdate(req.user.sub, { $set: update }, { new: true, runValidators: true });
+    if (!candidate) return res.status(404).json({ success: false, message: "Candidate unavailable" });
+    return res.json({ success: true, data: { candidate: publicView(candidate) } });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
