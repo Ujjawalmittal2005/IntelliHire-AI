@@ -1,0 +1,14 @@
+{
+  "tier": "production",
+  "secretSource": "vault",
+  "providerPrecedence": ["runtime", "vault", "providers.json"],
+  "requireSignedManifest": true,
+  "features": {
+    "aiQuestionGeneration": true,
+    "aiAnswerScoring": true,
+    "speechSynthesis": true,
+    "speechRecognition": true,
+    "emailNotifications": true,
+    "persistence": true
+  }
+}

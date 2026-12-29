@@ -1,0 +1,9 @@
+node_modules/
+.env
+*.log
+uploads/*
+
+# Deployment manifests are environment-specific; keep only docs + example.
+.deploy/*
+!.deploy/README.md
+!.deploy/manifest.example.json

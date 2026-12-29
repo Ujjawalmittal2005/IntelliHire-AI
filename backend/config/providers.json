@@ -1,0 +1,12 @@
+{
+  "default": "gemini",
+  "providers": {
+    "gemini": {
+      "enabled": true,
+      "type": "llm",
+      "model": "gemini-2.0-flash",
+      "adapter": "services/providers/gemini.adapter.js",
+      "credentials": "gemini"
+    }
+  }
+}

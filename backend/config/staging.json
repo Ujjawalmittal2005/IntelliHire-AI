@@ -1,0 +1,14 @@
+{
+  "tier": "staging",
+  "secretSource": "vault",
+  "providerPrecedence": ["vault", "providers.json"],
+  "requireSignedManifest": true,
+  "features": {
+    "aiQuestionGeneration": true,
+    "aiAnswerScoring": true,
+    "speechSynthesis": false,
+    "speechRecognition": false,
+    "emailNotifications": false,
+    "persistence": true
+  }
+}

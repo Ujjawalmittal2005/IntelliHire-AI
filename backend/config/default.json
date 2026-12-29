@@ -1,0 +1,17 @@
+{
+  "app": { "name": "ai-interview-bot", "version": "1.0.0" },
+  "interview": {
+    "questionsPerRound": 5,
+    "maxDurationSeconds": 3600,
+    "difficulties": ["easy", "medium", "hard"]
+  },
+  "features": {
+    "aiQuestionGeneration": true,
+    "aiAnswerScoring": true,
+    "speechSynthesis": true,
+    "speechRecognition": true,
+    "emailNotifications": true,
+    "persistence": true
+  },
+  "secretSource": "env"
+}
