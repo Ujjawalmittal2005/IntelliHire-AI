@@ -14,10 +14,12 @@ const CandidateLogin = () => {
     password: "",
     name: "",
   });
+  const [existingAccount, setExistingAccount] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
   const handleInputChange = (e) => {
+    if (e.target.name === "email") setExistingAccount(false);
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
@@ -65,7 +67,14 @@ const CandidateLogin = () => {
       toast.success("Registration successful!");
       navigate("/candidate/dashboard");
     } else {
-      toast.error(result.message || "Registration failed");
+      if (result.status === 409) {
+        setFormData(prev => ({ ...prev, password: "" }));
+        setExistingAccount(true);
+        setIsLogin(true);
+        setAcceptedTerms(false);
+      } else {
+        toast.error(result.message || "Registration failed");
+      }
     }
   };
 
@@ -111,6 +120,11 @@ const CandidateLogin = () => {
           onSubmit={isLogin ? handleLogin : handleRegister}
           className="bg-white/95 backdrop-blur-xl rounded-3xl shadow-2xl p-10 border-2 border-blue-300/50 space-y-6"
         >
+          {existingAccount && (
+            <p role="status" className="rounded-xl bg-blue-50 p-4 text-sm text-blue-900">
+              This email is already registered. Enter your existing password to sign in.
+            </p>
+          )}
           {/* Name Input (Register Only) */}
           {!isLogin && (
             <div>
@@ -154,6 +168,8 @@ const CandidateLogin = () => {
             <input
               type="password"
               name="password"
+              autoComplete={isLogin ? "current-password" : "new-password"}
+              minLength={isLogin ? undefined : 8}
               value={formData.password}
               onChange={handleInputChange}
               placeholder="••••••••"
@@ -161,6 +177,7 @@ const CandidateLogin = () => {
             />
           </div>
 
+          {!isLogin && <p className="text-sm text-gray-600">Use at least 8 characters for your password.</p>}
           {/* Remember Me (Login) / Terms (Register) */}
           {isLogin ? (
             <div className="flex justify-between items-center text-sm">
@@ -215,7 +232,11 @@ const CandidateLogin = () => {
               {isLogin ? "Don't have an account? " : "Already have an account? "}
               <button
                 type="button"
-                onClick={() => setIsLogin(!isLogin)}
+                disabled={isLoading}
+                onClick={() => {
+                  setExistingAccount(false);
+                  setIsLogin(!isLogin);
+                }}
                 className="font-bold text-blue-600 hover:text-blue-700 transition-all"
               >
                 {isLogin ? "Register Now" : "Sign In"}

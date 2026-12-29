@@ -46,7 +46,8 @@ export const CandidateAuthProvider = ({ children }) => {
     } catch (error) {
       return {
         success: false,
-        message: error.response?.data?.message || "Registration failed",
+        status: error.response?.status,
+        message: error.response?.data?.message || "Registration failed. Check your connection and retry.",
       };
     }
   };

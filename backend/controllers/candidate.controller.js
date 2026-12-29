@@ -58,7 +58,10 @@ exports.register = async (req, res) => {
     try {
       await candidate.save();
     } catch (error) {
-      return res.status(error.code === 11000 ? 409 : 503).json({ success: false, message: "Unable to register. If already registered, sign in." });
+      if (error.code === 11000) {
+        return res.status(409).json({ success: false, message: "This email is already registered. Sign in with your existing password." });
+      }
+      return res.status(503).json({ success: false, message: "Registration is temporarily unavailable. Please try again later." });
     }
     return res.json({
       success: true,
@@ -85,7 +88,7 @@ exports.login = async (req, res) => {
     try {
       candidate = await Candidate.findOne({ email: email.trim().toLowerCase() });
     } catch (e) {
-      /* DB unavailable */
+      return res.status(503).json({ success: false, message: "Sign-in is temporarily unavailable. Please try again later." });
     }
 
     if (!candidate) {

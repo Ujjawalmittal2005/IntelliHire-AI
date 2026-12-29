@@ -43,6 +43,7 @@ test("a duplicate registration never returns a session", async t => {
   const res = response();
   await candidate.register({ body: { name: "Example", email: "user@example.test", password: crypto.randomUUID() } }, res);
   assert.equal(res.statusCode, 409);
+  assert.match(res.body.message, /already registered/);
   assert.equal(res.body.data, undefined);
 });
 
@@ -53,4 +54,29 @@ test("guest reports require the matching interview session", async t => {
     await controller.getReport({ params: { id: "1" }, user: { role: "guest", sub } }, res);
     assert.equal(res.statusCode, code);
   }
+});
+
+test("registration outages are distinct from duplicate accounts", async t => {
+  t.mock.method(Candidate.prototype, "save", async () => { throw new Error("Database unavailable"); });
+  const res = response();
+  await candidate.register({ body: { name: "Example", email: "new@example.test", password: crypto.randomUUID() } }, res);
+  assert.equal(res.statusCode, 503);
+  assert.match(res.body.message, /temporarily unavailable/);
+  assert.equal(res.body.data, undefined);
+});
+
+test("a new account is saved before returning a candidate session", async t => {
+  let saved;
+  t.mock.method(Candidate.prototype, "save", async function () {
+    await this.validate();
+    saved = this;
+  });
+  const res = response();
+  const password = crypto.randomUUID();
+  await candidate.register({ body: { name: "Example", email: "New@example.test", password } }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(saved.email, "new@example.test");
+  assert.equal(await token.checkPassword(saved, password), true);
+  assert.equal(token.verify(res.body.data.token).sub, saved.id);
+  assert.equal(res.body.data.candidate.passwordHash, undefined);
 });
